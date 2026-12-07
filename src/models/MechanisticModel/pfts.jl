@@ -430,8 +430,9 @@ end
 Natural range `(lower, upper)` of each niche predictor: the 0.5 and 99.5 %
 quantiles over land cells of the 1981–2010 climatology (see
 `examples/compute_natural_limits.jl`). Used only to set the width of the
-decline zone next to one-sided bounds. Add an entry to give a custom predictor
-a one-sided decline, e.g. `Biome.NATURAL_LIMITS[:myvar] = (0.0, 100.0)`.
+decline zone next to finite bounds. To give a custom predictor a soft edge,
+pass its range to `ModelSetup(...; natural_ranges = (; myvar = myvar_raster))`
+(see [`natural_range`](@ref)).
 """
 const NATURAL_LIMITS = Dict{Symbol,Tuple{Float64,Float64}}(
     :tcm      => (-38.3, 26.5),
@@ -442,6 +443,40 @@ const NATURAL_LIMITS = Dict{Symbol,Tuple{Float64,Float64}}(
     :maxdepth => (0.0, 1849.4),
     :tpr      => (2.8, 6000.9),
 )
+
+"""
+    natural_range(x; quantiles = (0.005, 0.995), fill_value = -9999)
+
+Natural range `(lower, upper)` of a predictor: the 0.5 and 99.5 % quantiles of
+its values `x` (a `Raster` or any array). Missing, non-finite and `fill_value`
+entries (e.g. ocean cells) are ignored.
+
+```julia
+natural_range(sand_raster)      # -> (2.1, 93.4)
+```
+"""
+function natural_range(x; quantiles = (0.005, 0.995), fill_value = -9999)
+    v = Float64[xi for xi in x if !ismissing(xi) && isfinite(xi) && xi != fill_value]
+    isempty(v) && throw(ArgumentError("no valid values to compute a natural range"))
+    lo, hi = quantile(v, collect(quantiles))
+    hi > lo || throw(ArgumentError("natural range is empty: ($lo, $hi)"))
+    return (lo, hi)
+end
+
+"""
+    set_natural_range!(var, range)
+
+Register the natural range of predictor `var` in [`NATURAL_LIMITS`](@ref).
+`range` is either a `(lower, upper)` tuple or the predictor's values (a
+`Raster` or array), from which [`natural_range`](@ref) is computed. Usually
+called through the `natural_ranges` keyword of `ModelSetup`.
+"""
+function set_natural_range!(var::Symbol, range)
+    lo, hi = range isa Tuple ? Float64.(range) : natural_range(range)
+    hi > lo || throw(ArgumentError("natural range of `$var` must satisfy lower < upper, got ($lo, $hi)"))
+    NATURAL_LIMITS[var] = (lo, hi)
+    return NATURAL_LIMITS[var]
+end
 
 """
     ONE_SIDED_ZONE
