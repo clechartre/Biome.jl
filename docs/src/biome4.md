@@ -56,7 +56,21 @@ next to each finite bound, where $[L_j, U_j]$ is the predictor's natural range (
 d_{p,j}(x_j) = \max\left(l_{p,j} + w_{p,j} - x_j,\ x_j - (u_{p,j} - w_{p,j}),\ 0\right)
 ```
 
-with the term of an open bound omitted. The same rule applies to one- and two-sided intervals; for narrow intervals the two zones meet and the kernel reduces to a Gaussian centred on the interval. The zone fraction is set by `Biome.ONE_SIDED_ZONE[]` (default 0.05). Custom predictors need an entry in `NATURAL_LIMITS` to get a soft edge; otherwise their bounds are presence filters only.
+with the term of an open bound omitted. The same rule applies to one- and two-sided intervals; for narrow intervals the two zones meet and the kernel reduces to a Gaussian centred on the interval. The zone fraction is set by `Biome.ONE_SIDED_ZONE[]` (default 0.05). Additional (user-defined) predictors get a soft edge only if their natural range is provided, through the `natural_ranges` keyword of `ModelSetup` (see below); otherwise a two-sided interval falls back to a Gaussian centred on the interval ($w_{p,j} = (u_{p,j} - l_{p,j})/2$) and a one-sided bound is a presence filter only.
+
+#### Natural range of additional predictors
+
+Pass either the predictor's raster, from which the 0.5 and 99.5 % quantiles are computed (missing, non-finite and `-9999` cells are ignored), or a `(lower, upper)` tuple:
+
+```julia
+setup = ModelSetup(BIOMEDominanceModel();
+                   tas=tas, pr=pr, clt=clt, ksat=ksat, whc=whc,
+                   sand=sand_raster,                       # additional predictor
+                   pftlist=pfts,
+                   natural_ranges=(; sand=sand_raster))    # or (; sand=(0.0, 100.0))
+```
+
+`natural_range(raster)` returns the quantiles without registering them, so you can inspect them first. Predictors used only to exclude a PFT, such as binary masks, need no natural range.
 
 For a grid cell with environmental vector $\mathbf{x}$, the squared standardized distance to the core of the niche, scaled by the PFT's dominance class $D_p$, is:
 

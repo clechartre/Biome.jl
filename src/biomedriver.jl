@@ -5,7 +5,7 @@ using ..Biome: BiomeModel, BaseModel, BIOME4Model, BIOMEDominanceModel, Wissmann
         P0, G, CP, T0, M, R0,
         runmodel, change_type, assign_biome as base_assign_biome,
         initialize_environmental_variables, get_characteristic, niche_predictors,
-        select_noncollinear_predictors
+        select_noncollinear_predictors, set_natural_range!
 using ..Biome.BIOME4: assign_biome as biome4_assign_biome, assign_biome_dominance
 
 # Standard library
@@ -39,7 +39,14 @@ function ModelSetup(Model::BiomeModel;
                     pftlist::Union{AbstractPFTList,Nothing} = nothing,
                     biome_assignment::Union{Function,Nothing} = nothing,
                     fill_value::Real = -9999.0,
+                    natural_ranges::NamedTuple = (;),
                     kwargs...)
+
+    # Natural ranges of additional niche predictors: a (lower, upper) tuple or
+    # a raster/array from which the 0.5 and 99.5 % quantiles are taken.
+    for (key, range) in pairs(natural_ranges)
+        set_natural_range!(key, range)
+    end
 
     # Separate out raster arguments from others
     raster_dict = Dict{Symbol,Raster}()
@@ -70,10 +77,19 @@ function ModelSetup(Model::BiomeModel;
             dataf = convert.(float_type, coalesce.(data, fillv))
             raster_dict[k] = Raster(dataf, dims=dims(r), name=k)
         end
+    end
 
-        # Convert PFTList
-        @warn "Converting PFT list to match raster data types."
-        pftlist = change_type(pftlist, float_type)
+    # Make sure the PFT list uses the same float type as the rasters. This is
+    # checked independently of `type_mismatch`: rasters can all share one type
+    # (e.g. Float32) that differs from the PFT list's (e.g. Float64).
+    if pftlist !== nothing
+        pft_params = typeof(pftlist).parameters
+        pft_float_type = (!isempty(pft_params) && pft_params[1] isa Type && pft_params[1] <: Real) ?
+                         pft_params[1] : nothing
+        if pft_float_type !== nothing && pft_float_type != float_type
+            @warn "Converting PFT list from $(pft_float_type) to $(float_type) to match raster data types."
+            pftlist = change_type(pftlist, float_type)
+        end
     end
 
     # Convert CO2 to the raster non-missing element type

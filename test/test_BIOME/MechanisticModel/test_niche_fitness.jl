@@ -146,4 +146,20 @@ end
     )))
     @test niche_predictors(custom_one_sided) == ()
     @test dominance_environment_mv(custom_one_sided; moisture = 0.0) == 1.0
+
+    # ...but it gets a soft edge once its natural range is registered
+    lo, hi = natural_range([-9999.0, NaN, missing, collect(0.0:1.0:100.0)...])
+    @test lo ≈ 0.5 && hi ≈ 99.5
+    moisture_pft = FitnessMockPFT(PFTCharacteristics(constraints = (
+        moisture = [0.0, Inf], swb = [-Inf, Inf],
+    ), dominance_factor = 1))
+    try
+        @test set_natural_range!(:moisture, (0.0, 100.0)) == (0.0, 100.0)
+        @test niche_predictors(moisture_pft) == (:moisture,)
+        @test dominance_environment_mv(moisture_pft; moisture = 0.0) ≈ exp(-2.0)
+        @test dominance_environment_mv(moisture_pft; moisture = 50.0) == 1.0
+        @test_throws ArgumentError set_natural_range!(:moisture, (1.0, 1.0))
+    finally
+        delete!(NATURAL_LIMITS, :moisture)
+    end
 end

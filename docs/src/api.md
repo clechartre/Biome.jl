@@ -33,6 +33,14 @@ Biome.snow
 Biome.table
 ```
 
+### Niche fitness (dominance model)
+
+```@docs
+Biome.NATURAL_LIMITS
+Biome.natural_range
+Biome.set_natural_range!
+```
+
 ### BIOME4-specific functions
 
 ```@docs
