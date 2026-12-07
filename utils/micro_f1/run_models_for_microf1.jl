@@ -2,7 +2,7 @@
 Run BIOME4 and BIOMEDominance for the micro-F1 evaluation (Table 2 / Fig.).
 
 Usage:
-    julia --project=<Biome.jl> --threads=N utils/run_models_for_microf1.jl <model> <scale>
+    julia --project=<Biome.jl> --threads=N utils/micro_f1/run_models_for_microf1.jl <model> <scale>
       model ∈ biome4 | dominance
       scale ∈ 55km   | 1km
 
@@ -20,15 +20,17 @@ using Rasters
 
 const MODEL = ARGS[1]
 const SCALE = ARGS[2]
-const OUTDIR = get(ENV, "RUN_DIR", "/lud11/lechartr/kappa_statistics/runs_2026-11-27")
+# All paths are utils/micro_f1/data/ (override with MICROF1_DATA).
+const DATA = get(ENV, "MICROF1_DATA", joinpath(@__DIR__, "data"))
+const OUTDIR = joinpath(DATA, "runs")
 mkpath(OUTDIR)
 
 model = MODEL == "biome4"    ? BIOME4Model() :
         MODEL == "dominance" ? BIOMEDominanceModel() :
         error("model must be biome4 or dominance")
 
-# Inputs as written by utils/make_chelsa_climatologies.py (variables temp/prec/sun).
-clim = get(ENV, "CLIM_DIR", "/lud11/lechartr/chapter2/input_data/climatologies/1981-2010")
+# Inputs as written by utils/micro_f1/make_chelsa_climatologies.py (variables temp/prec/sun).
+clim = joinpath(DATA, "climatologies")
 if SCALE == "55km"
     tempfile = "$clim/55km/temp_1981-2010.nc"
     precfile = "$clim/55km/prec_1981-2010.nc"
@@ -36,10 +38,10 @@ if SCALE == "55km"
     soilfile = "$clim/55km/soils_55km.nc"
     region   = nothing
 elseif SCALE == "1km"
-    tempfile = "$clim/1km/temp_1981-2010_new.nc"
-    precfile = "$clim/1km/prec_1981-2010_new.nc"
-    cltfile  = "$clim/1km/sun_1981-2010_new.nc"
-    soilfile = get(ENV, "SOIL_1KM", "/lud11/lechartr/chapter2/input_data/soils_1km_on_tempgrid.nc")
+    tempfile = "$clim/1km/temp_1981-2010.nc"
+    precfile = "$clim/1km/prec_1981-2010.nc"
+    cltfile  = "$clim/1km/sun_1981-2010.nc"
+    soilfile = "$clim/1km/soils_1km.nc"
     region   = (X(-25 .. 60), Y(35 .. 72))
 else
     error("scale must be 55km or 1km")

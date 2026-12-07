@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
 Build the CHELSA V2.1 monthly climatologies used as Biome.jl input for the
-micro-F1 evaluation (utils/run_models_for_microf1.jl):
+micro-F1 evaluation (utils/micro_f1/run_models_for_microf1.jl):
 
     --res 0.5deg : global, 720 x 360
     --res 30s    : Europe (lon -25..60, lat 35..72), 10200 x 4440
                    (same extent as the 1 km RESOLVE / GLCNMO ground truth,
-                   see utils/make_ground_truth.py)
+                   see utils/micro_f1/make_ground_truth.py)
 
     tas -> temp_<period>.nc   variable `temp`  monthly mean temperature  (degC)
     pr  -> prec_<period>.nc   variable `prec`  monthly total precip.     (mm)
@@ -34,11 +34,10 @@ unchanged from the CHELSA grid). `average` is the proper aggregation to 0.5°;
 
 Examples
   # global 0.5° (~4.8 GB of downloads)
-  python3 utils/make_chelsa_climatologies.py --res 0.5deg --outdir clim/55km
+  python3 utils/micro_f1/make_chelsa_climatologies.py --res 0.5deg   # -> utils/micro_f1/data/climatologies/55km
 
-  # 30" Europe; the GeoTIFFs are downloaded to chelsa_tifs/ and kept
-  python3 utils/make_chelsa_climatologies.py --res 30s --outdir clim/1km \\
-      --download-dir chelsa_tifs --keep-downloads
+  # 30" Europe; keep the downloaded GeoTIFFs
+  python3 utils/micro_f1/make_chelsa_climatologies.py --res 30s --keep-downloads
 
   # other box / whole globe at 30"
   ... --res 30s --bbox W S E N      |   ... --res 30s --global
@@ -260,11 +259,17 @@ def build_variable(var, args, grid, mask):
             ds.close()
 
 
+# Data root: utils/micro_f1/data/ shared with the Julia scripts (override with MICROF1_DATA).
+DATA = os.environ.get("MICROF1_DATA",
+                      os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
+SCALE_DIR = {"0.5deg": "55km", "30s": "1km"}
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--res", choices=RES, required=True,
                    help="0.5deg (global by default) or 30s (Europe by default)")
-    p.add_argument("--outdir", required=True)
+    p.add_argument("--outdir", default=None,
+                   help="default: utils/micro_f1/data/climatologies/<55km|1km> ")
     p.add_argument("--vars", nargs="+", choices=VARS, default=list(VARS))
     p.add_argument("--period", default="1981-2010", help="CHELSA climatology period (default 1981-2010)")
     p.add_argument("--bbox", nargs=4, type=float, metavar=("W", "S", "E", "N"),
@@ -273,8 +278,8 @@ def main():
     p.add_argument("--global", dest="global_", action="store_true", help="whole globe (also at 30s)")
     p.add_argument("--resampling", default="nearest",
                    choices=["nearest", "average", "bilinear", "cubic", "mode", "max", "min", "med"])
-    p.add_argument("--download-dir", help="download the GeoTIFFs here first (recommended for 30s); "
-                                          "default: read them remotely via /vsicurl/")
+    p.add_argument("--download-dir", default=None,
+                   help="where the GeoTIFFs are downloaded (default: utils/micro_f1/data/downloads/chelsa)")
     p.add_argument("--keep-downloads", action="store_true", help="keep downloaded GeoTIFFs")
     p.add_argument("--no-land-mask", action="store_true", help="keep ocean values")
     p.add_argument("--compress", type=int, default=1, help="zlib level, 0 = uncompressed (default 1)")
@@ -283,6 +288,8 @@ def main():
     p.add_argument("--overwrite", action="store_true")
     args = p.parse_args()
 
+    args.outdir = args.outdir or os.path.join(DATA, "climatologies", SCALE_DIR[args.res])
+    args.download_dir = args.download_dir or os.path.join(DATA, "downloads", "chelsa")
     os.makedirs(args.outdir, exist_ok=True)
     grid = target_grid(RES[args.res], region(args))
     mask = LandMask(grid[3], grid[4], enabled=not args.no_land_mask)

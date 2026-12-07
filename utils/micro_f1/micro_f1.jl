@@ -45,24 +45,26 @@ using Printf
 # =============================================================================
 # Input files: (path, variable)
 # =============================================================================
-const KS  = get(ENV, "KAPPA_DIR", "/lud11/lechartr/kappa_statistics")
-const RUN = get(ENV, "RUN_DIR", "$KS/runs_2026-11-27")
+# All paths are utils/micro_f1/data/ (override with MICROF1_DATA).
+const DATA = get(ENV, "MICROF1_DATA", joinpath(@__DIR__, "data"))
+const RUN = joinpath(DATA, "runs")
+const GT  = joinpath(DATA, "ground_truth")
 
 FILES = Dict(
     :global => (
         biome4     = ("$RUN/output_biome4_55km_1981-2010.nc",    "biome"),
         dominance  = ("$RUN/output_dominance_55km_1981-2010.nc", "biome"),
-        glcnmo     = ("$KS/55km/ground_truth_glcnmo_all_categories_55km.nc", "Band1"),
-        resolve    = ("$KS/55km/ecoregions_global_55km_remapped.nc", "Band1"),
+        glcnmo     = ("$GT/55km/glcnmo_0.5deg.nc", "Band1"),
+        resolve    = ("$GT/55km/resolve_0.5deg.nc", "Band1"),
     ),
     :europe => (
         biome4     = ("$RUN/output_biome4_1km_1981-2010.nc",     "biome"),
         dominance  = ("$RUN/output_dominance_1km_1981-2010.nc",  "biome"),
-        glcnmo     = ("$KS/1km/glncmo/ground_truth_glcnmo_all_categories_europe.nc", "Band1"),
-        resolve    = ("$KS/1km/new/ecoregions_europe_1km_remapped.nc", "Band1"),
+        glcnmo     = ("$GT/1km/glcnmo_30s.nc", "Band1"),
+        resolve    = ("$GT/1km/resolve_30s.nc", "Band1"),
     ),
 )
-OUTDIR = KS
+OUTDIR = joinpath(DATA, "results")
 
 isempty(ARGS) || include(ARGS[1])
 

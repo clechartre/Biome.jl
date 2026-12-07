@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Download the ground-truth maps of the micro-F1 evaluation (utils/micro_f1.jl)
+Download the ground-truth maps of the micro-F1 evaluation (utils/micro_f1/micro_f1.jl)
 and resample them onto the model grids:
 
     --res 0.5deg : global, 720 x 360
@@ -31,8 +31,8 @@ rasterized (cell-centre rule) on a grid `--oversample` times finer than the
 target (default: 30" for 0.5deg, 15" for 30s) and then resampled.
 
 Examples
-  python3 utils/make_ground_truth.py --res 0.5deg --outdir gt/55km --download-dir gt/src
-  python3 utils/make_ground_truth.py --res 30s    --outdir gt/1km  --download-dir gt/src
+  python3 utils/micro_f1/make_ground_truth.py --res 0.5deg   # -> utils/micro_f1/data/ground_truth/55km
+  python3 utils/micro_f1/make_ground_truth.py --res 30s      # -> utils/micro_f1/data/ground_truth/1km
 
 Requires: GDAL command-line tools (gdal_rasterize), numpy, rasterio, netCDF4,
 requests.
@@ -173,14 +173,20 @@ def run(cmd):
     subprocess.run(cmd, check=True)
 
 
+# Data root: utils/micro_f1/data/ shared with the Julia scripts (override with MICROF1_DATA).
+DATA = os.environ.get("MICROF1_DATA",
+                      os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
+SCALE_DIR = {"0.5deg": "55km", "30s": "1km"}
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--res", choices=RES, required=True,
                    help="0.5deg (global by default) or 30s (Europe by default)")
-    p.add_argument("--outdir", required=True)
+    p.add_argument("--outdir", default=None,
+                   help="default: utils/micro_f1/data/ground_truth/<55km|1km> ")
     p.add_argument("--datasets", nargs="+", choices=["glcnmo", "resolve"], default=["glcnmo", "resolve"])
     p.add_argument("--download-dir", default=None,
-                   help="where the source files are downloaded/kept (default: <outdir>/src)")
+                   help="where the source files are downloaded/kept (default: utils/micro_f1/data/downloads/ground_truth)")
     p.add_argument("--bbox", nargs=4, type=float, metavar=("W", "S", "E", "N"),
                    help=f"lon/lat box (default: global at 0.5deg, Europe {EUROPE} at 30s)")
     p.add_argument("--global", dest="global_", action="store_true", help="whole globe (also at 30s)")
@@ -191,7 +197,8 @@ def main():
     p.add_argument("--overwrite", action="store_true")
     args = p.parse_args()
 
-    args.download_dir = args.download_dir or os.path.join(args.outdir, "src")
+    args.outdir = args.outdir or os.path.join(DATA, "ground_truth", SCALE_DIR[args.res])
+    args.download_dir = args.download_dir or os.path.join(DATA, "downloads", "ground_truth")
     args.oversample = args.oversample or DEFAULT_OVERSAMPLE[args.res]
     os.makedirs(args.outdir, exist_ok=True)
     os.makedirs(args.download_dir, exist_ok=True)

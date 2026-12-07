@@ -140,34 +140,32 @@ end
 apply_gmd_theme!()
 
 # =============================================================================
-# Shared file paths — override the base folders with the KAPPA_DIR / RUN_DIR
-# environment variables (same convention as micro_f1.jl).
+# Shared file paths — utils/micro_f1/data/ (override with the
+# MICROF1_DATA environment variable; same convention as micro_f1.jl).
 # =============================================================================
-const KS  = get(ENV, "KAPPA_DIR", "/lud11/lechartr/kappa_statistics")
-const RUN = get(ENV, "RUN_DIR", "$KS/runs_2026-11-27")
+const DATA = get(ENV, "MICROF1_DATA", joinpath(@__DIR__, "data"))
+const RUN = joinpath(DATA, "runs")
+const GT  = joinpath(DATA, "ground_truth")
 
 # --- GLCNMO forest-type block -------------------------------------------------
 # 55 km global
-glcnmo_groundtruthfile_55    = "$KS/55km/ground_truth_glcnmo_all_categories_55km.nc"
+glcnmo_groundtruthfile_55    = "$GT/55km/glcnmo_0.5deg.nc"
 glcnmo_biomefile_55          = "$RUN/output_biome4_55km_1981-2010.nc"
-# glcnmo_biomedominancefile_55 = "$KS/55km/output_biomedominance.nc"
 glcnmo_biomedominancefile_55 = "$RUN/output_dominance_55km_1981-2010.nc"
-wissmanfile_55               = "$KS/output_Wissmann.nc"
+wissmanfile_55               = "$DATA/masks/output_Wissmann.nc"
 # 1 km Europe
-glcnmo_groundtruthfile_1km    = "$KS/1km/glncmo/ground_truth_glcnmo_all_categories_europe.nc"
+glcnmo_groundtruthfile_1km    = "$GT/1km/glcnmo_30s.nc"
 glcnmo_biomefile_1km          = "$RUN/output_biome4_1km_1981-2010.nc"
-# glcnmo_biomedominancefile_1km = "$KS/1km/new/output_biomedominance_1km_europe_filled_int16.nc"
 glcnmo_biomedominancefile_1km = "$RUN/output_dominance_1km_1981-2010.nc"
 
 # --- RESOLVE/ecoregions biome-type block -------------------------------------
 # 55 km global
-resolve_groundtruthfile_55    = "$KS/55km/ecoregions_global_55km_remapped.nc"
+resolve_groundtruthfile_55    = "$GT/55km/resolve_0.5deg.nc"
 resolve_biomefile_55          = "$RUN/output_biome4_55km_1981-2010.nc"
 resolve_biomedominancefile_55 = "$RUN/output_dominance_55km_1981-2010.nc"
 # 1 km Europe
-resolve_groundtruthfile_1km    = "$KS/1km/new/ecoregions_europe_1km_remapped.nc"
+resolve_groundtruthfile_1km    = "$GT/1km/resolve_30s.nc"
 resolve_biomefile_1km          = "$RUN/output_biome4_1km_1981-2010.nc"
-# resolve_biomedominancefile_1km = "$KS/1km/new/output_biomedominance_1km_europe_filled_int16.nc"
 resolve_biomedominancefile_1km = "$RUN/output_dominance_1km_1981-2010.nc"
 
 # =============================================================================
@@ -796,7 +794,7 @@ resize_to_layout!(fig)
 # =============================================================================
 # PART 8 — Save (PDF vector + PNG 300 dpi via shared helper)
 # =============================================================================
-out_dir  = "$KS/"
+out_dir  = mkpath(joinpath(DATA, "results"))
 out_base = joinpath(out_dir, "combined_glcnmo_and_resolve_sidebyside_55km_and_1km")
 
 save_gmd(out_base, fig)
