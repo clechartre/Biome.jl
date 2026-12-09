@@ -21,11 +21,32 @@ ksat_raster =  Raster(soilfile, name="Ksat")
 whc_raster =  Raster(soilfile, name="whc")
 tmin_raster = Raster(tminfile, name = "tmin")
 
-# Add a PFT to the list:
+# Fire-prone climate mask, derived from monthly precipitation
+# 1 where the driest consecutive 3 months get < DRY_QUARTER_MAX mm AND the
+# wettest month gets > WET_PEAK_MIN mm; 0 elsewhere; -9999 where no data.
+const DRY_QUARTER_MAX = 4.0   # mm over the driest 3 months
+const WET_PEAK_MIN    = 80.0  # mm in the wettest month
+
+P = collect(parent(prec_raster))
+nx, ny = size(P, 1), size(P, 2)
+fire_prone_data = fill(-9999.0, nx, ny)
+for i in 1:nx, j in 1:ny
+    p = P[i, j, :]
+    any(ismissing, p) && continue
+    p = Float64.(p)
+    dry_quarter = minimum(sum(p[mod1(m + k, 12)] for k in 0:2) for m in 1:12)
+    wet_peak    = maximum(p)
+    fire_prone_data[i, j] = Float64(dry_quarter < DRY_QUARTER_MAX && wet_peak > WET_PEAK_MIN)
+end
+fire_prone = Raster(fire_prone_data;
+                    dims=(dims(temp_raster, X), dims(temp_raster, Y)),
+                    name="fire_prone")
+
+# --- Succulent PFT ------------------------------------------------------------
 SucculentPFT = BroadleafDeciduousPFT(
     name = "Succulent",
-    phenological_type           = 2,    #  1: evergreen, 2: deciduous, many are deciduous
-    max_min_canopy_conductance  = 0.05, # Took the same value as C3C4WoodyDesert
+    phenological_type           = 2,    # 1: evergreen, 2: deciduous, many are deciduous
+    max_min_canopy_conductance  = 0.05, # Same value as C3C4WoodyDesert
     Emax                        = 8.0,
     sw_drop                     = -99.9,
     sw_appear                   = -99.9,
@@ -34,44 +55,41 @@ SucculentPFT = BroadleafDeciduousPFT(
     leaf_longevity              = 30.0,
     GDD5_full_leaf_out          = -99.9,
     GDD0_full_leaf_out          = -99.9,
-    sapwood_respiration         = 2, # Succulent do CAM photosynthesis, they don't have sapwood bc non woody
+    sapwood_respiration         = 2,    # CAM, non-woody
     optratioa                   = 0.7,
     kk                          = 0.3,
     c4                          = false,
-    threshold                   = 0.25, # They are NOT fire resistant, check what value would fit here
-    t0                          = 10.0,
+    threshold                   = 0.25, # They are NOT fire resistant
     tcurve                      = 1.0,
     respfact                    = 1.6,
     allocfact                   = 1.0,
     grass                       = false,
     constraints = (
-            tcm=[5, +Inf],
-            tmin=[-5, +Inf],
-            gdd5=[-Inf, +Inf],
-            gdd0=[-Inf, 10000],
-            twm=[-Inf, +Inf],
-            maxdepth=[-Inf, +Inf],
-            swb=[5, 44],
-            tpr = [0, 1200]
+            tcm        = [5, +Inf],
+            tmin       = [-8, +Inf],
+            gdd5       = [-Inf, +Inf],
+            gdd0       = [-Inf, +Inf],
+            twm        = [-Inf, +Inf],
+            maxdepth   = [-Inf, +Inf],
+            swb        = [5, 44],
+            tpr        = [0, 1200],
+            fire_prone = [-Inf, 0.5],     # fire sensitivity: absent where fire_prone == 1
     ),
     dominance_factor = 2,
-    minimum_lai = 2.0 # dominated by small-leaved often spinescent trees
+    minimum_lai = 0.5
 )
- 
+
  
 # Add the PFT to the PFT list
 PFTList = BIOME4.PFTClassification()
 push!(PFTList.pft_list, SucculentPFT)
- 
+
 # Biome definition - add a biome that includes this PFT
 struct SucculentBiome  <: AbstractBiome
     value::Int
     SucculentBiome() = new(30)
 end
- 
-# Define a custom biome assignment function that attributes the 
-# succulent biome to areas dominated by succulent PFTs but return other biomes like desert or 
-# grasslands if the conditions for a succulent biome are not met. 
+
 function my_biome_assign(pft::AbstractPFT;
     subpft,
     wdom,
@@ -84,9 +102,9 @@ function my_biome_assign(pft::AbstractPFT;
     gdom,
     env_variables
     )
- 
+
     if get_characteristic(pft, :name) == "Succulent"
-            return SucculentBiome()
+        return SucculentBiome()
     else
         return BIOME4.assign_biome(pft;
             subpft=subpft,
@@ -100,18 +118,16 @@ function my_biome_assign(pft::AbstractPFT;
             pftstates=pftstates)
     end
 end
- 
+
 setup = ModelSetup(BIOMEDominanceModel();
                    tas=temp_raster,
                    pr=prec_raster,
                    clt=sun_raster,
                    ksat=ksat_raster,
                    whc=whc_raster,
-                   tmin=tmin_raster,
-                   co2=Float64.(373.0),
-                   pftlist = PFTList,
-                   biome_assignment = my_biome_assign)
- 
-# Run the model
+                   fire_prone=fire_prone,
+                   co2=Float64(373.0),
+                   pftlist=PFTList,
+                   biome_assignment=my_biome_assign)
+
 execute(setup; outfile="output_succulent.nc")
- 

@@ -7,7 +7,7 @@ Pkg.instantiate()
 # --- Custom step: Generate pfts.json from .toml files ---
 try
     using TOML
-    using JSON
+    using JSON3
 
     pft_dir = joinpath(@__DIR__, "pfts")
     output_json = joinpath(@__DIR__, "src", "assets", "pfts", "pfts.json")
@@ -31,7 +31,7 @@ try
         end
     end
     open(output_json, "w") do io
-        JSON.print(io, pfts_data)
+        JSON3.write(io, pfts_data)
     end
 catch e
     @warn "Could not generate pfts.json: $e"

@@ -1,4 +1,5 @@
 using Distributions
+using Statistics
 
 abstract type AbstractEvergreenPFT  <: AbstractPFT end
 abstract type AbstractNeedleleafEvergreenPFT  <: AbstractEvergreenPFT end
@@ -89,7 +90,7 @@ const BASE_DEFAULTS = Dict{DataType, NamedTuple}(
                 maxdepth  = [-Inf, +Inf],
                 swb   = [40.0, +Inf]
             ),
-            dominance_factor = 3,
+            dominance_factor = 2,
             minimum_lai = 0
         ),
     AbstractBroadleafEvergreenPFT => (
@@ -117,7 +118,7 @@ const BASE_DEFAULTS = Dict{DataType, NamedTuple}(
                 swb   = [40.0, +Inf]
             ),
             dominance_factor = 2,
-            minimum_lai = 2.5
+            minimum_lai = 0
         ),
     AbstractNeedleleafDeciduousPFT => (
             name                    = "NeedleleafDeciduousBase",
@@ -149,7 +150,7 @@ const BASE_DEFAULTS = Dict{DataType, NamedTuple}(
                 maxdepth = [-Inf, +Inf],
                 swb  = [40.0, +Inf]
             ),
-            dominance_factor = 3,
+            dominance_factor = 2,
             minimum_lai = 0
     ),
     AbstractBroadleafDeciduousPFT => (
@@ -177,7 +178,7 @@ const BASE_DEFAULTS = Dict{DataType, NamedTuple}(
             maxdepth  = [-Inf,+Inf],
             swb   = [40.0,+Inf]
         ),
-        dominance_factor = 3,
+        dominance_factor = 2,
         minimum_lai = 1.5
     ),
     AbstractC3GrassPFT => (
@@ -188,7 +189,8 @@ const BASE_DEFAULTS = Dict{DataType, NamedTuple}(
         sw_drop                    = 0.2,
         sw_appear                  = 0.3,
         leaf_longevity             = 8.0,
-        root_fraction_top_soil      = 0.83,   
+        root_fraction_top_soil      = 0.83,
+        GDD0_full_leaf_out         = 100.0,   # as BIOME4 C3/C4 temperate grass
         sapwood_respiration        = 2,
         optratioa                  = 0.65,
         kk                         = 0.4,
@@ -416,38 +418,209 @@ end
     end
 end
 
-function choose_softness(var::Symbol, lo::T, hi::T,
-    fallback = (tcm=T(4.0), tmin=T(4.0), gdd5=T(800.0), gdd0=T(800.0), twm=T(2.5), maxdepth=T(7.5)),
-    mins     = (tcm=T(1.0), tmin=T(1.0), gdd5=T(300.0), gdd0=T(300.0), twm=T(1.0), maxdepth=T(2.0)),
-    maxs     = (tcm=T(10.0), tmin=T(10.0), gdd5=T(2000.0), gdd0=T(2000.0), twm=T(8.0), maxdepth=T(20.0)),
-    frac::T = T(0.25)
-) where {T<:Real}
-    if isfinite(lo) && isfinite(hi) && hi > lo
-        s = frac * (hi - lo)
-        return clamp(s, mins[var], maxs[var])
-    else
-        return fallback[var]
-    end
+function choose_softness(lo::T, hi::T; frac::T = T(0.25)) where {T<:Real}
+    isfinite(lo) && isfinite(hi) && hi > lo ||
+        throw(ArgumentError("softness requires a finite, non-empty interval"))
+    return frac * (hi - lo)
 end
 
-function dominance_environment_mv(pft::AbstractPFT;
-    tcm::T, tmin::T, gdd5::T, gdd0::T, twm::T, maxdepth::T,
-    minval::Union{T,Nothing} = nothing) where {T<:Real}
-    cons = get_characteristic(pft, :constraints)
-    
-    minval = isnothing(minval) ? T(0.01) : minval
-    d2 = T(0.0)
-    for (var, x) in (
-        (:tcm, tcm), (:tmin, tmin), (:gdd5, gdd5), (:gdd0, gdd0),
-        (:twm, twm), (:maxdepth, maxdepth)
+"""
+    NATURAL_LIMITS
+
+Natural range `(lower, upper)` of each niche predictor: the 0.5 and 99.5 %
+quantiles over land cells of the 1981–2010 climatology (see
+`examples/compute_natural_limits.jl`). Used only to set the width of the
+decline zone next to finite bounds. To give a custom predictor a soft edge,
+pass its range to `ModelSetup(...; natural_ranges = (; myvar = myvar_raster))`
+(see [`natural_range`](@ref)).
+"""
+const NATURAL_LIMITS = Dict{Symbol,Tuple{Float64,Float64}}(
+    :tcm      => (-38.3, 26.5),
+    :tmin     => (-63.5, 17.1),
+    :gdd5     => (0.0, 8938.9),
+    :gdd0     => (0.0, 10763.9),
+    :twm      => (-30.5, 37.3),
+    :maxdepth => (0.0, 1849.4),
+    :tpr      => (2.8, 6000.9),
+)
+
+"""
+    natural_range(x; quantiles = (0.005, 0.995), fill_value = -9999)
+
+Natural range `(lower, upper)` of a predictor: the 0.5 and 99.5 % quantiles of
+its values `x` (a `Raster` or any array). Missing, non-finite and `fill_value`
+entries (e.g. ocean cells) are ignored.
+
+```julia
+natural_range(sand_raster)      # -> (2.1, 93.4)
+```
+"""
+function natural_range(x; quantiles = (0.005, 0.995), fill_value = -9999)
+    v = Float64[xi for xi in x if !ismissing(xi) && isfinite(xi) && xi != fill_value]
+    isempty(v) && throw(ArgumentError("no valid values to compute a natural range"))
+    lo, hi = quantile(v, collect(quantiles))
+    hi > lo || throw(ArgumentError("natural range is empty: ($lo, $hi)"))
+    return (lo, hi)
+end
+
+"""
+    set_natural_range!(var, range)
+
+Register the natural range of predictor `var` in [`NATURAL_LIMITS`](@ref).
+`range` is either a `(lower, upper)` tuple or the predictor's values (a
+`Raster` or array), from which [`natural_range`](@ref) is computed. Usually
+called through the `natural_ranges` keyword of `ModelSetup`.
+"""
+function set_natural_range!(var::Symbol, range)
+    lo, hi = range isa Tuple ? Float64.(range) : natural_range(range)
+    hi > lo || throw(ArgumentError("natural range of `$var` must satisfy lower < upper, got ($lo, $hi)"))
+    NATURAL_LIMITS[var] = (lo, hi)
+    return NATURAL_LIMITS[var]
+end
+
+"""
+    ONE_SIDED_ZONE
+
+Width of the decline zone next to each finite bound, as a fraction of the
+predictor's natural range (default 0.05). Suitability is 1 outside the zones
+and declines towards the bound inside them (for two-sided intervals the zone is
+capped at half the interval). Set with `Biome.ONE_SIDED_ZONE[] = 0.05`.
+"""
+const ONE_SIDED_ZONE = Ref(0.05)
+
+has_niche_shape(key::Symbol, lo, hi) =
+    hi > lo && (
+        (isfinite(lo) && isfinite(hi)) ||
+        ((isfinite(lo) || isfinite(hi)) && haskey(NATURAL_LIMITS, key))
     )
+
+function niche_predictors(pft::AbstractPFT)
+    return Tuple(
+        key for (key, bounds) in pairs(get_characteristic(pft, :constraints))
+        if key != :swb &&
+           length(bounds) == 2 &&
+           has_niche_shape(key, bounds[1], bounds[2])
+    )
+end
+
+"""
+    niche_z2(var, x, lo, hi)
+
+Squared standardized distance of `x` to the optimal part of the niche of one
+predictor (without the dominance factor).
+
+Every finite bound gets a soft edge inside the admissible interval: a decline
+zone of width `w = ONE_SIDED_ZONE[] * natural range` next to the bound, with
+`s = w / 2` so that the bound sits 2 widths from the zone edge. Between the
+zones (or beyond the zone, on an open side) the distance is 0.
+
+- Two finite bounds: `w` is capped at half the interval, so for narrow
+  intervals the two zones meet in the middle and the kernel reduces to a
+  Gaussian centred on the interval with width `0.25 (hi - lo)`. Predictors
+  without a natural limit always use that centred form.
+- One finite bound: decline towards that bound only.
+- No finite bound: 0.
+"""
+function niche_z2(var::Symbol, x::T, lo::T, hi::T) where {T<:Real}
+    hi > lo || return zero(T)
+    if isfinite(lo) && isfinite(hi)
+        half = (hi - lo) / T(2)
+        w = haskey(NATURAL_LIMITS, var) ?
+            min(T(ONE_SIDED_ZONE[] * (NATURAL_LIMITS[var][2] - NATURAL_LIMITS[var][1])), half) : half
+        d = max(lo + w - x, x - (hi - w), zero(T))
+        return (d / (w / T(2)))^2
+    end
+    haskey(NATURAL_LIMITS, var) || return zero(T)
+    nlo, nhi = NATURAL_LIMITS[var]
+    w = T(ONE_SIDED_ZONE[] * (nhi - nlo))
+    w > zero(T) || return zero(T)
+    s = w / T(2)
+    if isfinite(lo)                     # [lo, +Inf): decline towards lo
+        d = max(lo + w - x, zero(T))
+    elseif isfinite(hi)                 # (-Inf, hi]: decline towards hi
+        d = max(x - (hi - w), zero(T))
+    else
+        return zero(T)
+    end
+    return (d / s)^2
+end
+
+function select_noncollinear_predictors(
+    samples::NamedTuple;
+    predictors = Tuple(keys(samples)),
+    threshold::Real = 0.7,
+    retention::Symbol = :most_informative,
+)
+    0.0 <= threshold <= 1.0 || throw(ArgumentError("threshold must be between 0 and 1"))
+    retention == :most_informative ||
+        throw(ArgumentError("retention must be :most_informative"))
+
+    selected = collect(predictors)
+    variances = Dict{Symbol,Float64}()
+    values = Dict{Symbol,Vector{Float64}}()
+    for predictor in selected
+        raw = collect(getproperty(samples, predictor))
+        finite_values = Float64[x for x in raw if isfinite(x)]
+        values[predictor] = finite_values
+        variances[predictor] = length(finite_values) > 1 ? var(finite_values) : 0.0
+    end
+
+    i = 1
+    while i < length(selected)
+        j = i + 1
+        while j <= length(selected)
+            first_predictor, second_predictor = selected[i], selected[j]
+            common = collect(zip(values[first_predictor], values[second_predictor]))
+        if length(common) < 2
+            j += 1
+            continue
+        end
+        first_values = first.(common)
+        second_values = last.(common)
+        if variances[first_predictor] == 0.0 || variances[second_predictor] == 0.0
+            j += 1
+            continue
+        end
+        if abs(cor(first_values, second_values)) >= threshold
+            drop = variances[first_predictor] >= variances[second_predictor] ?
+                   second_predictor : first_predictor
+            filter!(predictor -> predictor != drop, selected)
+            if drop == first_predictor
+                i -= 1
+                break
+            end
+        end
+            j += 1
+        end
+        i += 1
+    end
+    return Tuple(selected)
+end
+
+function dominance_environment_mv(
+    pft::AbstractPFT;
+    predictors = nothing,
+    minval = nothing,
+    kwargs...
+)
+    cons = get_characteristic(pft, :constraints)
+    isempty(kwargs) && throw(ArgumentError("at least one environmental predictor is required"))
+    selected = isnothing(predictors) ? niche_predictors(pft) : Tuple(predictors)
+    available = filter(predictor -> haskey(kwargs, predictor), selected)
+    T = isempty(available) ? Float64 : promote_type(map(predictor -> typeof(kwargs[predictor]), available)...)
+    minval = isnothing(minval) ? T(0.01) : convert(T, minval)
+    d2 = zero(T)
+    for var in selected
+        haskey(kwargs, var) || continue
+        x = convert(T, kwargs[var])
+        haskey(cons, var) || continue
         lo = T(cons[var][1])
         hi = T(cons[var][2])
 
-        d  = dist_to_interval(x, lo, hi)
-        s  = choose_softness(var, lo, hi)
-
-        d2 += (d / s)^2
+        # The dominance factor sets how steeply fitness declines away from
+        # the optimal part of the niche (larger = more specialised). It also
+        # divides the competition score in competition.jl.
+        d2 += get_characteristic(pft, :dominance_factor) * niche_z2(var, x, lo, hi)
     end
 
     value = exp(-T(0.5) * d2)
@@ -487,4 +660,3 @@ function change_type(x, Tnew::Type; Unew::Type=Int)
         return x
     end
 end
-

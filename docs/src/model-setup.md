@@ -61,6 +61,7 @@ All rasters must share **the same grid, ordering, and resolution**. Missing valu
 * `ksat` (saturated hydraulic conductivity)
 * `whc` (water holding capacity)
 * other custom covariates (e.g., `tmin`, `gdd0`, `maxdepth`, …)
+* `natural_ranges` (`NamedTuple`, `BIOMEDominanceModel` only) — natural range of custom covariates used as niche predictors, given as a raster (0.5–99.5 % quantiles are taken) or a `(lower, upper)` tuple, e.g. `natural_ranges = (; sand = sand_r)`. See [BIOME4 dominance](./biome4.md).
 
 
 **Units**: ensure inputs make biophysical sense for your PFT rules. You can transform units prior to setup, e.g.:

@@ -3,8 +3,10 @@ module BiomeDriver
 using ..Biome: BiomeModel, BaseModel, BIOME4Model, BIOMEDominanceModel, WissmannModel, KoppenModel, ThornthwaiteModel, TrollPaffenModel,
         BIOME4, AbstractPFTList, PFTClassification,
         P0, G, CP, T0, M, R0,
-        runmodel, change_type, assign_biome as base_assign_biome
-using ..Biome.BIOME4: assign_biome as biome4_assign_biome
+        runmodel, change_type, assign_biome as base_assign_biome,
+        initialize_environmental_variables, get_characteristic, niche_predictors,
+        select_noncollinear_predictors, set_natural_range!
+using ..Biome.BIOME4: assign_biome as biome4_assign_biome, assign_biome_dominance
 
 # Standard library
 using Statistics
@@ -37,7 +39,14 @@ function ModelSetup(Model::BiomeModel;
                     pftlist::Union{AbstractPFTList,Nothing} = nothing,
                     biome_assignment::Union{Function,Nothing} = nothing,
                     fill_value::Real = -9999.0,
+                    natural_ranges::NamedTuple = (;),
                     kwargs...)
+
+    # Natural ranges of additional niche predictors: a (lower, upper) tuple or
+    # a raster/array from which the 0.5 and 99.5 % quantiles are taken.
+    for (key, range) in pairs(natural_ranges)
+        set_natural_range!(key, range)
+    end
 
     # Separate out raster arguments from others
     raster_dict = Dict{Symbol,Raster}()
@@ -68,10 +77,19 @@ function ModelSetup(Model::BiomeModel;
             dataf = convert.(float_type, coalesce.(data, fillv))
             raster_dict[k] = Raster(dataf, dims=dims(r), name=k)
         end
+    end
 
-        # Convert PFTList
-        @warn "Converting PFT list to match raster data types."
-        pftlist = change_type(pftlist, float_type)
+    # Make sure the PFT list uses the same float type as the rasters. This is
+    # checked independently of `type_mismatch`: rasters can all share one type
+    # (e.g. Float32) that differs from the PFT list's (e.g. Float64).
+    if pftlist !== nothing
+        pft_params = typeof(pftlist).parameters
+        pft_float_type = (!isempty(pft_params) && pft_params[1] isa Type && pft_params[1] <: Real) ?
+                         pft_params[1] : nothing
+        if pft_float_type !== nothing && pft_float_type != float_type
+            @warn "Converting PFT list from $(pft_float_type) to $(float_type) to match raster data types."
+            pftlist = change_type(pftlist, float_type)
+        end
     end
 
     # Convert CO2 to the raster non-missing element type
@@ -86,7 +104,9 @@ function ModelSetup(Model::BiomeModel;
     lat = collect(lookup(rasters[:tas], Y))
 
     if biome_assignment === nothing
-        if Model isa BIOME4Model || Model isa BIOMEDominanceModel
+        if Model isa BIOMEDominanceModel
+            biome_assignment = assign_biome_dominance
+        elseif Model isa BIOME4Model
             biome_assignment = biome4_assign_biome
         else
             biome_assignment = base_assign_biome
@@ -96,7 +116,14 @@ function ModelSetup(Model::BiomeModel;
     return ModelSetup(Model, lon, lat, co2, rasters, pftlist, biome_assignment, Int64, float_type)
 end
 
-function execute(setup::ModelSetup; bounds::Union{Tuple{X,Y}, Nothing} = nothing, outfile::Union{String, Nothing}=nothing, pft_parametrization::Bool = false)
+function execute(
+    setup::ModelSetup;
+    bounds::Union{Tuple{X,Y}, Nothing} = nothing,
+    outfile::Union{String, Nothing}=nothing,
+    pft_parametrization::Bool = false,
+    collinearity_threshold::Real = 0.7,
+    niche_predictors = nothing,
+)
     M = setup.model
     pftlist = setup.pftlist
     env_raster = setup.rasters
@@ -108,7 +135,9 @@ function execute(setup::ModelSetup; bounds::Union{Tuple{X,Y}, Nothing} = nothing
         bounds=bounds,
         outfile=outfile,
         biome_assignment=setup.biome_assignment,
-        pft_parametrization=pft_parametrization
+        pft_parametrization=pft_parametrization,
+        collinearity_threshold=collinearity_threshold,
+        niche_predictors=niche_predictors,
     )
 end
 
@@ -120,11 +149,15 @@ function _simulate!(
         bounds::Union{Tuple{X,Y}, Nothing} = nothing,
         outfile::Union{String, Nothing} = nothing,
         biome_assignment::Union{Function, Nothing} = nothing,
-        pft_parametrization::Bool = false
+        pft_parametrization::Bool = false,
+        collinearity_threshold::Real = 0.7,
+        niche_predictors = nothing,
     ) where {T<:Real}
 
     if biome_assignment === nothing
-        if model isa BIOME4Model || model isa BIOMEDominanceModel
+        if model isa BIOMEDominanceModel
+            biome_assignment = assign_biome_dominance
+        elseif model isa BIOME4Model
             biome_assignment = biome4_assign_biome
         else
             biome_assignment = base_assign_biome
@@ -146,6 +179,15 @@ function _simulate!(
 
     # reference grid (after subsetting)
     ref = env_raster[:tas]
+
+    niche_predictors_by_pft = nothing
+    if model isa BIOMEDominanceModel
+        niche_predictors_by_pft = _screen_niche_predictors(
+            env_raster, pftlist, dz, co2;
+            threshold=collinearity_threshold,
+            predictors=niche_predictors,
+        )
+    end
 
     lon = collect(lookup(ref, X))
     lat = collect(lookup(ref, Y))
@@ -260,7 +302,8 @@ function _simulate!(
                 model,
                 pftlist,
                 biome_assignment,
-                pft_parametrization
+                pft_parametrization,
+                niche_predictors_by_pft,
             )
         end
 
@@ -345,6 +388,72 @@ function load_existing_rasterstack(dataset, model::BiomeModel, x_dim, y_dim, num
     return RasterStack(Tuple(rasters))
 end
 
+function _screen_niche_predictors(
+    env_raster::NamedTuple,
+    pftlist::AbstractPFTList,
+    dz,
+    co2;
+    threshold::Real,
+    predictors,
+)
+    predictor_order = Dict(
+        pft => isnothing(predictors) ? niche_predictors(pft) : Tuple(predictors)
+        for pft in pftlist.pft_list
+    )
+    samples = Dict(
+        pft => Dict(predictor => Float64[] for predictor in predictor_order[pft])
+        for pft in pftlist.pft_list
+    )
+    tas_raster = env_raster[:tas]
+    lon = collect(lookup(tas_raster, X))
+    lat = collect(lookup(tas_raster, Y))
+
+    for y in eachindex(lat), x in eachindex(lon)
+        env_chunks = Dict{Symbol,Any}()
+        for (var, raster) in pairs(env_raster)
+            env_chunks[var] = ndims(raster) == 2 ?
+                raster[x, y] : uniform_fill_value(Array(raster[x, y, :]))
+        end
+        input_dict = Dict{Symbol,Any}(
+            :lat => lat[y],
+            :lon => lon[x],
+            :co2 => co2,
+            :p => P0 * (one(co2) - G / (CP * T0))^(CP * M / R0),
+            :dz => dz,
+        )
+        merge!(input_dict, env_chunks)
+        env = initialize_environmental_variables((; input_dict...))
+
+        for pft in pftlist.pft_list
+            predictors_for_pft = predictor_order[pft]
+            cons = get_characteristic(pft, :constraints)
+            valid = all(
+                haskey(env, predictor) &&
+                !(getproperty(env, predictor) isa AbstractArray) &&
+                isfinite(getproperty(env, predictor)) &&
+                haskey(cons, predictor) &&
+                getproperty(env, predictor) >= cons[predictor][1] &&
+                getproperty(env, predictor) < cons[predictor][2]
+                for predictor in predictors_for_pft
+            )
+            if valid
+                for predictor in predictors_for_pft
+                    push!(samples[pft][predictor], Float64(getproperty(env, predictor)))
+                end
+            end
+        end
+    end
+
+    return Dict(
+        pft => select_noncollinear_predictors(
+            (; (predictor => values[predictor] for predictor in keys(values))...);
+            predictors=predictor_order[pft],
+            threshold=threshold,
+        )
+        for (pft, values) in samples
+    )
+end
+
 """
     process_cell(...)
 
@@ -362,7 +471,8 @@ function process_cell(
     model::BiomeModel,
     pftlist::AbstractPFTList,
     biome_assignment::Function,
-    pft_parametrization::Bool = false
+    pft_parametrization::Bool = false,
+    niche_predictors_by_pft = nothing,
 ) where {T<:Real}
 
     primary_var = get_primary_variable(model, pft_parametrization)
@@ -399,7 +509,14 @@ function process_cell(
     input_variables = (; input_dict...)
 
     # Run the model 
-    output = runmodel(model, input_variables; pftlist = pftlist, biome_assignment = biome_assignment, pft_parametrization = pft_parametrization)
+    output = runmodel(
+        model,
+        input_variables;
+        pftlist = pftlist,
+        biome_assignment = biome_assignment,
+        pft_parametrization = pft_parametrization,
+        niche_predictors_by_pft = niche_predictors_by_pft,
+    )
 
     numofpfts = length(pftlist.pft_list)
 
