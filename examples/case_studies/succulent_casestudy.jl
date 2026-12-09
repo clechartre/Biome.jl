@@ -4,19 +4,22 @@ Example of setting up a succulent PFT and a succulent biome and runnign the mode
 
 using Biome
 using Rasters
+ 
+tempfile = ""
+precfile = ""
+cltfile = ""
+soilfile = ""
+tminfile = ""
 
-tempfile = "/Users/capucinelechartre/Documents/DocumentsWSLM29592/PhD/BIOME/data_biome4py/generated_data/climatologies/temp_1981-2010.nc"
-precfile = "/Users/capucinelechartre/Documents/DocumentsWSLM29592/PhD/BIOME/data_biome4py/generated_data/climatologies/prec_1981-2010.nc"
-cltfile  = "/Users/capucinelechartre/Documents/DocumentsWSLM29592/PhD/BIOME/data_biome4py/generated_data/climatologies/sun_1981-2010.nc"
-soilfile = "/Users/capucinelechartre/Documents/DocumentsWSLM29592/PhD/BIOME/data_biome4py/generated_data/climatologies/soils_55km.nc"
-
-temp_raster = Raster(tempfile, name="temp")
+temp_raster =  Raster(tempfile, name="temp")
 prec_raster = Raster(precfile, name="prec")
-clt_raster  = Raster(cltfile, name="sun")
-sun_raster  = copy(clt_raster)
+# prec_raster.= ifelse.(coalesce.(prec_raster, -9999) .!= -9999, 10 .* coalesce.(prec_raster, -9999), -9999)
+clt_raster = Raster(cltfile, name="sun")
+sun_raster = copy(clt_raster)
 sun_raster .= ifelse.(coalesce.(clt_raster, -9999) .!= -9999, 100 .- coalesce.(clt_raster, -9999), -9999)
-ksat_raster = Raster(soilfile, name="Ksat")
-whc_raster  = Raster(soilfile, name="whc")
+ksat_raster =  Raster(soilfile, name="Ksat")
+whc_raster =  Raster(soilfile, name="whc")
+tmin_raster = Raster(tminfile, name = "tmin")
 
 # Fire-prone climate mask, derived from monthly precipitation
 # 1 where the driest consecutive 3 months get < DRY_QUARTER_MAX mm AND the
@@ -72,7 +75,7 @@ SucculentPFT = BroadleafDeciduousPFT(
             tpr        = [0, 1200],
             fire_prone = [-Inf, 0.5],     # fire sensitivity: absent where fire_prone == 1
     ),
-    dominance_factor = 1,
+    dominance_factor = 2,
     minimum_lai = 0.5
 )
 
