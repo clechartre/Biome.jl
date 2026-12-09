@@ -152,7 +152,6 @@ const GT  = joinpath(DATA, "ground_truth")
 glcnmo_groundtruthfile_55    = "$GT/55km/glcnmo_0.5deg.nc"
 glcnmo_biomefile_55          = "$RUN/output_biome4_55km_1981-2010.nc"
 glcnmo_biomedominancefile_55 = "$RUN/output_dominance_55km_1981-2010.nc"
-wissmanfile_55               = "$DATA/masks/output_Wissmann.nc"
 # 1 km Europe
 glcnmo_groundtruthfile_1km    = "$GT/1km/glcnmo_30s.nc"
 glcnmo_biomefile_1km          = "$RUN/output_biome4_1km_1981-2010.nc"
@@ -171,7 +170,7 @@ resolve_biomedominancefile_1km = "$RUN/output_dominance_1km_1981-2010.nc"
 # =============================================================================
 # PART 1 — GLCNMO forest-type block: load, mask, reclassify
 # Shared 4/7-slot scheme:
-# 0   = Ocean / outside Wissman domain → transparent
+# 0   = Ocean / outside the model domain → transparent
 # 1   = Tree ... (BEF/BDF/NEF/NDF/Mixed/Grass)
 # 255 = Land within domain but outside considered classes → gray
 # =============================================================================
@@ -182,12 +181,10 @@ resolve_biomedominancefile_1km = "$RUN/output_dominance_1km_1981-2010.nc"
 glcnmo_groundtruth_55    = Raster(glcnmo_groundtruthfile_55,    name="Band1", lazy=true)
 glcnmo_biome_55          = Raster(glcnmo_biomefile_55,          name="biome", lazy=true)
 glcnmo_biomedominance_55 = Raster(glcnmo_biomedominancefile_55, name="biome", lazy=true)
-wissman_55               = Raster(wissmanfile_55,               name="climate_zone", lazy=true)
 
 glcnmo_groundtruth_55    = coalesce(glcnmo_groundtruth_55,    missing, -9999)
 glcnmo_biome_55          = coalesce(glcnmo_biome_55,          missing, -9999)
 glcnmo_biomedominance_55 = coalesce(glcnmo_biomedominance_55, missing, -9999)
-wissman_55               = coalesce(wissman_55,               missing, -9999)
 
 # -----------------------------------------------------------------------------
 # Load 1 km
@@ -202,7 +199,7 @@ glcnmo_biomedominance_1km = coalesce(glcnmo_biomedominance_1km, missing, -9999)
 
 # -----------------------------------------------------------------------------
 # Land masks
-# Global (55 km): Wissman extent. Europe (1 km): BIOME4 extent.
+# Land = cells where BIOME4 predicts a biome.
 # -----------------------------------------------------------------------------
 function make_land_mask(raster::Raster)
     mask = similar(raster, Bool)
@@ -212,7 +209,7 @@ function make_land_mask(raster::Raster)
     return mask
 end
 
-land_mask_55  = make_land_mask(wissman_55)
+land_mask_55  = make_land_mask(glcnmo_biome_55)
 land_mask_1km = make_land_mask(glcnmo_biome_1km)
 
 # -----------------------------------------------------------------------------
