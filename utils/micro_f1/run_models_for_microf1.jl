@@ -43,7 +43,7 @@ ksat = Raster(parent(ksat), (xy..., dims(ksat, Z)); name=:Ksat)
 whc  = Raster(parent(whc),  (xy..., dims(whc,  Z)); name=:whc)
 
 setup = ModelSetup(model; tas, pr, clt=sun, ksat, whc,
-                   co2 = 378.3,   # 1981-2010 mean
+                   co2 = 373.8,
                    pftlist = BIOME4.PFTClassification())
 
 outfile = joinpath(OUTDIR, "output_$(MODEL)_$(SCALE)_1981-2010.nc")
