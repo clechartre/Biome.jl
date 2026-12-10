@@ -87,7 +87,7 @@ function runmodel(m::KoppenModel, input_variables::NamedTuple, args...; kwargs..
     )
 
     # Extract variables from vars_in
-    @unpack_namedtuple_climate input_variables
+    (; tas, pr, lat, lon) = input_variables
 
     # Initialize intermediate variables
     tas_min = minimum(tas)

@@ -81,7 +81,7 @@ function runmodel(m::WissmannModel, input_variables::NamedTuple, args...; kwargs
     )
 
     # Extract temperature and precipitation data
-    @unpack_namedtuple_climate input_variables
+    (; tas, pr) = input_variables
 
     # Temperature and precipitation statistics
     tas_min = minimum(tas)

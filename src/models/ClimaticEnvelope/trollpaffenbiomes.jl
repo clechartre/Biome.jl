@@ -98,7 +98,7 @@ function runmodel(m::TrollPaffenModel, input_variables::NamedTuple, args...; kwa
     )
 
     # Extract temperature and precipitation data
-    @unpack_namedtuple_climate input_variables
+    (; tas, pr) = input_variables
 
     # Handle Missing data 
     if any(ismissing, tas) || any(ismissing, pr)

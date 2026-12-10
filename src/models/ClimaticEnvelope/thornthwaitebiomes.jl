@@ -80,7 +80,7 @@ function runmodel(m::ThornthwaiteModel, input_variables::NamedTuple, args...; kw
     )
 
     # Extract temperature and precipitation data
-    @unpack_namedtuple_climate input_variables
+    (; tas, pr) = input_variables
 
     # Validate input
     if length(tas) != 12 || length(pr) != 12
