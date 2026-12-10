@@ -25,7 +25,7 @@ setup = ModelSetup(BIOME4Model();
                    ksat = ksat_raster,
                    whc = whc_raster,
                    co2 = 373.8,
-                   PFTList = PFTList)
+                   pftlist = PFTList)
 
 # Optional: select specific coordinates
 # See Rasters.jl documentation for how to select bounds

@@ -1,11 +1,13 @@
 module BiomeDriver
 
-using ..Biome: BiomeModel, BaseModel, BIOME4Model, BIOMEDominanceModel, WissmannModel, KoppenModel, ThornthwaiteModel, TrollPaffenModel,
+using ..Biome: BiomeModel, MechanisticModel, BaseModel, BIOME4Model, BIOMEDominanceModel, WissmannModel, KoppenModel, ThornthwaiteModel, TrollPaffenModel,
         BIOME4, AbstractPFTList, PFTClassification,
         P0, G, CP, T0, M, R0,
         runmodel, change_type, assign_biome as base_assign_biome,
         initialize_environmental_variables, get_characteristic, niche_predictors,
-        select_noncollinear_predictors, set_natural_range!
+        select_noncollinear_predictors, set_natural_range!,
+        NeedleleafEvergreenPFT, BroadleafEvergreenPFT, NeedleleafDeciduousPFT,
+        BroadleafDeciduousPFT, C3GrassPFT, C4GrassPFT
 using ..Biome.BIOME4: assign_biome as biome4_assign_biome, assign_biome_dominance
 
 # Standard library
@@ -63,7 +65,9 @@ function ModelSetup(Model::BiomeModel;
     # Use the element type of the first raster as the canonical type,
     # but drop Missing so float_type is the non-missing element type.
     first_raster = first(values(raster_dict))
-    float_type = Missings.nonmissingtype(eltype(first_raster))
+    # Integer rasters (e.g. Int32, Int64) are promoted to a float type (Float64),
+    # since the models work with fractional values.
+    float_type = float(Missings.nonmissingtype(eltype(first_raster)))
 
     # Ensure raster element types (ignoring Missing) match the target type and detect missing values.
     type_mismatch = any(r -> Missings.nonmissingtype(eltype(r)) != float_type, values(raster_dict))
@@ -77,6 +81,11 @@ function ModelSetup(Model::BiomeModel;
             dataf = convert.(float_type, coalesce.(data, fillv))
             raster_dict[k] = Raster(dataf, dims=dims(r), name=k)
         end
+    end
+
+    # Resolve the default PFT list here so it is converted to the raster float type below.
+    if pftlist === nothing && Model isa MechanisticModel
+        pftlist = get_pft_list(Model)
     end
 
     # Make sure the PFT list uses the same float type as the rasters. This is
@@ -279,8 +288,9 @@ function _simulate!(
                 end
             end
 
-            # Skip cell if all environmental variables are missing
-            core_vars = (:tas, :pr, :clt, :ksat, :whc)
+            # Skip cell if any provided core environmental variable is missing
+            # (climate envelope models only need tas and pr)
+            core_vars = filter(v -> haskey(env_chunks, v), (:tas, :pr, :clt, :ksat, :whc))
             skip_cell = any(core_vars) do var
                 val = env_chunks[var]
                 val isa AbstractArray ? all(v -> v == -9999.0, val) : val == -9999.0

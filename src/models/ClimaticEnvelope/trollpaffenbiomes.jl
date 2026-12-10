@@ -187,13 +187,14 @@ function is_between(x, low, high)
     return low <= x <= high
 end
 
-function get_growing_degree_days(tas::Vector{Union{Missing, T}}, base_temp::T) where T<:Real
-    return sum(max(t - base_temp, 0.0) for t in tas)
+function get_growing_degree_days(tas::AbstractVector{<:Union{Missing, Real}}, base_temp::Real)
+    return sum(max(t - base_temp, zero(t)) for t in tas)
 end
 
-function get_humid_months(tas::Vector{Union{Missing, T}}, pr::Vector{Union{Missing, T}}) where T<:Real
-    tas_daily = daily_interp(tas)
-    pr_daily = daily_interp(pr)
+function get_humid_months(tas::AbstractVector{<:Union{Missing, Real}}, pr::AbstractVector{<:Union{Missing, Real}})
+    T = promote_type(eltype(tas), eltype(pr))
+    tas_daily = daily_interp!(Vector{T}(undef, 365), convert(Vector{T}, tas))
+    pr_daily = daily_interp!(Vector{T}(undef, 365), convert(Vector{T}, pr))
     humid_days = sum(pr_daily[i] > 2 * tas_daily[i] for i in 1:365)
     return humid_days * 12.0 / 365.0
 end
