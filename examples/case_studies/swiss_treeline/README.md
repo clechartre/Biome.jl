@@ -40,8 +40,8 @@ Steps 5 and 6 use that proxy unless another one is given.
 |---|---|
 | `chelsa_ch_90m/CHELSA_HR_{tas,pr}_highres_1981-2010.nc` | step 0, CHELSA Switzerland (Karger et al. 2017) |
 | `chelsa_ch_90m/CHELSA_HR_clt_climatology_1981-2010_formatted.nc` | not public: 90 m cloud cover (fraction × 10) on request from the CHELSA team |
-| `whc_90m.nc`, `Ksat_90m.nc` | TODO: source of the 90 m soils, on the CHELSA-CH grid |
-| `elevation_90m_switzerland.tif` | TODO: DEM source (calibration, step 1) |
+| `whc_90m.nc`, `Ksat_90m.nc` | Made with [makesoil](https://github.com/ARVE-Research/makesoil) on the CHELSA-CH grid |
+| `elevation_90m_switzerland.tif` | [swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d), aggregated to the CHELSA-CH grid (calibration, step 1) |
 | `elevation_100m.nc` | same DEM on the TCD grid: `cdo remapnn,TCD_2012_100m_remapped.nc elevation_90m.nc elevation_100m.nc` |
 | `TCD_2012_100m_remapped.nc` | [Copernicus HRL Tree Cover Density 2012, 100 m](https://land.copernicus.eu/en/products/high-resolution-layer-tree-cover-density) (login required), clipped to the window, then `cdo remapnn,runs/output_parametrized.nc TCD.nc TCD_2012_100m_remapped.nc` |
 | `ground_truth/{evergreen,deciduous}_wgs84_90m.nc` (in this folder) | Swiss NFI forest mixture proportion (Fischer & Traub 2019), TODO: threshold, as presence (1) / absence (0) on the CHELSA-CH grid |

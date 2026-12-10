@@ -19,7 +19,7 @@ end
 setup = ModelSetup(BIOME4Model();
                    tas = inputs.tas, pr = inputs.pr, clt = inputs.clt,
                    ksat = inputs.ksat, whc = inputs.whc,
-                   co2 = 378.8, pftlist)
+                   co2 = 373.8, pftlist)
 
 mkpath(RUN_DIR)
 execute(setup; outfile = PARAMETRIZED ? PARAM_NC : UNPARAM_NC)
