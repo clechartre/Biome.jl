@@ -12,6 +12,8 @@ This user guide describes the basic structures and functions to run the base mod
 The climatological variables—**temperature**, **tmin**, **cloud cover**, and **precipitation**—are downloaded from the [CHELSA database](https://chelsa-climate.org/bioclim/).  
 Each variable is available **per month for a specified year**. In addition to yearly data, CHELSA also provides **multi-year climatologies** (averaged datasets over longer time periods).
 
+`utils/data_generation/download_chelsa.py` downloads a CHELSA V2.1 climatology and writes `tas`, `pr` and `clt` NetCDF inputs on a 0.5° or 30" grid (global or a `--bbox`).
+
 #### 2) Soil characteristics data
 Soil characteristics are generated using the [makesoil](https://github.com/ARVE-Research/makesoil) module from ARVE Research.  
 This script produces a NetCDF file with the two variables required by BIOME4:
