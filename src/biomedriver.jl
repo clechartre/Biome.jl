@@ -5,7 +5,7 @@ using ..Biome: BiomeModel, MechanisticModel, BaseModel, BIOME4Model, BIOMEDomina
         P0, G, CP, T0, M, R0,
         runmodel, change_type, assign_biome as base_assign_biome,
         initialize_environmental_variables, get_characteristic, niche_predictors,
-        select_noncollinear_predictors, set_natural_range!,
+        select_noncovarying_predictors, set_natural_range!, DEFAULT_MAX_NICHE_PREDICTORS, NICHE_MARGIN,
         NeedleleafEvergreenPFT, BroadleafEvergreenPFT, NeedleleafDeciduousPFT,
         BroadleafDeciduousPFT, C3GrassPFT, C4GrassPFT
 using ..Biome.BIOME4: assign_biome as biome4_assign_biome, assign_biome_dominance
@@ -34,6 +34,7 @@ mutable struct ModelSetup{M<:BiomeModel, T<:Real}
     biome_assignment::Union{Function, Nothing}
     int_type::Type{<:Integer}
     float_type::Type{<:AbstractFloat}
+    max_niche_predictors::Union{Int,Nothing}
 end
 
 function ModelSetup(Model::BiomeModel;
@@ -42,7 +43,11 @@ function ModelSetup(Model::BiomeModel;
                     biome_assignment::Union{Function,Nothing} = nothing,
                     fill_value::Real = -9999.0,
                     natural_ranges::NamedTuple = (;),
+                    max_niche_predictors::Union{Integer,Nothing} = DEFAULT_MAX_NICHE_PREDICTORS,
                     kwargs...)
+
+    isnothing(max_niche_predictors) || max_niche_predictors >= 1 ||
+        throw(ArgumentError("max_niche_predictors must be at least 1, or nothing for no cap"))
 
     # Natural ranges of additional niche predictors: a (lower, upper) tuple or
     # a raster/array from which the 0.5 and 99.5 % quantiles are taken.
@@ -122,7 +127,8 @@ function ModelSetup(Model::BiomeModel;
         end
     end
 
-    return ModelSetup(Model, lon, lat, co2, rasters, pftlist, biome_assignment, Int64, float_type)
+    return ModelSetup(Model, lon, lat, co2, rasters, pftlist, biome_assignment, Int64, float_type,
+                      isnothing(max_niche_predictors) ? nothing : Int(max_niche_predictors))
 end
 
 function execute(
@@ -130,7 +136,7 @@ function execute(
     bounds::Union{Tuple{X,Y}, Nothing} = nothing,
     outfile::Union{String, Nothing}=nothing,
     pft_parametrization::Bool = false,
-    collinearity_threshold::Real = 0.7,
+    vif_threshold::Real = 10.0,
     niche_predictors = nothing,
 )
     M = setup.model
@@ -145,8 +151,9 @@ function execute(
         outfile=outfile,
         biome_assignment=setup.biome_assignment,
         pft_parametrization=pft_parametrization,
-        collinearity_threshold=collinearity_threshold,
+        vif_threshold=vif_threshold,
         niche_predictors=niche_predictors,
+        max_niche_predictors=setup.max_niche_predictors,
     )
 end
 
@@ -159,8 +166,9 @@ function _simulate!(
         outfile::Union{String, Nothing} = nothing,
         biome_assignment::Union{Function, Nothing} = nothing,
         pft_parametrization::Bool = false,
-        collinearity_threshold::Real = 0.7,
+        vif_threshold::Real = 10.0,
         niche_predictors = nothing,
+        max_niche_predictors::Union{Integer,Nothing} = DEFAULT_MAX_NICHE_PREDICTORS,
     ) where {T<:Real}
 
     if biome_assignment === nothing
@@ -189,12 +197,16 @@ function _simulate!(
     # reference grid (after subsetting)
     ref = env_raster[:tas]
 
+    # The models that rank PFTs by NPP · f / D (not BIOME4's rule-based
+    # competition) get their niche predictors screened and their decline-zone
+    # widths from the grid before the run.
     niche_predictors_by_pft = nothing
-    if model isa BIOMEDominanceModel
+    if model isa Union{BIOMEDominanceModel, BaseModel}
         niche_predictors_by_pft = _screen_niche_predictors(
             env_raster, pftlist, dz, co2;
-            threshold=collinearity_threshold,
+            threshold=vif_threshold,
             predictors=niche_predictors,
+            max_predictors=max_niche_predictors,
         )
     end
 
@@ -290,15 +302,7 @@ function _simulate!(
 
             # Skip cell if any provided core environmental variable is missing
             # (climate envelope models only need tas and pr)
-            core_vars = filter(v -> haskey(env_chunks, v), (:tas, :pr, :clt, :ksat, :whc))
-            skip_cell = any(core_vars) do var
-                val = env_chunks[var]
-                val isa AbstractArray ? all(v -> v == -9999.0, val) : val == -9999.0
-            end
-
-            if skip_cell
-                continue
-            end
+            _is_fill_cell(env_chunks) && continue
 
             process_cell(
                 x,
@@ -398,6 +402,15 @@ function load_existing_rasterstack(dataset, model::BiomeModel, x_dim, y_dim, num
     return RasterStack(Tuple(rasters))
 end
 
+# A cell is skipped if any provided core input is missing (fill -9999).
+function _is_fill_cell(env_chunks)
+    core_vars = filter(v -> haskey(env_chunks, v), (:tas, :pr, :clt, :ksat, :whc))
+    return any(core_vars) do var
+        val = env_chunks[var]
+        val isa AbstractArray ? all(v -> v == -9999.0, val) : val == -9999.0
+    end
+end
+
 function _screen_niche_predictors(
     env_raster::NamedTuple,
     pftlist::AbstractPFTList,
@@ -405,12 +418,22 @@ function _screen_niche_predictors(
     co2;
     threshold::Real,
     predictors,
+    range_quantiles = (0.01, 0.99),
+    max_predictors::Union{Integer,Nothing} = DEFAULT_MAX_NICHE_PREDICTORS,
 )
+    isnothing(max_predictors) || max_predictors >= 1 ||
+        throw(ArgumentError("max_predictors must be at least 1 (or nothing for no cap)"))
     predictor_order = Dict(
-        pft => isnothing(predictors) ? niche_predictors(pft) : Tuple(predictors)
+        pft => niche_predictors(pft; predictors=predictors)
         for pft in pftlist.pft_list
     )
     samples = Dict(
+        pft => Dict(predictor => Float64[] for predictor in predictor_order[pft])
+        for pft in pftlist.pft_list
+    )
+    # values in the cells inside all of the PFT's (scalar) constraints, for
+    # its own range of each predictor
+    range_samples = Dict(
         pft => Dict(predictor => Float64[] for predictor in predictor_order[pft])
         for pft in pftlist.pft_list
     )
@@ -424,6 +447,9 @@ function _screen_niche_predictors(
             env_chunks[var] = ndims(raster) == 2 ?
                 raster[x, y] : uniform_fill_value(Array(raster[x, y, :]))
         end
+        # Same rule as the main loop: skip ocean / missing cells, whose fill
+        # values (-9999) would otherwise pass open-sided bounds.
+        _is_fill_cell(env_chunks) && continue
         input_dict = Dict{Symbol,Any}(
             :lat => lat[y],
             :lon => lon[x],
@@ -450,18 +476,56 @@ function _screen_niche_predictors(
                 for predictor in predictors_for_pft
                     push!(samples[pft][predictor], Float64(getproperty(env, predictor)))
                 end
+                if all(
+                    !haskey(env, key) || getproperty(env, key) isa AbstractArray ||
+                    (bounds[1] <= getproperty(env, key) < bounds[2])
+                    for (key, bounds) in pairs(cons)
+                )
+                    for predictor in predictors_for_pft
+                        push!(range_samples[pft][predictor], Float64(getproperty(env, predictor)))
+                    end
+                end
             end
         end
     end
 
-    return Dict(
-        pft => select_noncollinear_predictors(
-            (; (predictor => values[predictor] for predictor in keys(values))...);
+    kept = Dict{Any,Tuple{Vararg{Symbol}}}(
+        pft => select_noncovarying_predictors(
+            (; (predictor => values[predictor] for predictor in predictor_order[pft])...);
             predictors=predictor_order[pft],
             threshold=threshold,
+            bounds=get_characteristic(pft, :constraints),
+            by_order=true,
         )
         for (pft, values) in samples
     )
+    # Keep at most `max_predictors` of the screened predictors, in the order of
+    # the candidate list (tcm, twm, gdd5/gdd0 first), so a PFT without a finite
+    # tcm or gdd bound gives the place to the next bounded predictor.
+    if !isnothing(max_predictors)
+        for pft in keys(kept)
+            kept[pft] = Tuple(Iterators.take(kept[pft], max_predictors))
+        end
+    end
+
+    # Decline-zone width: NICHE_MARGIN (20 %) of the PFT's own range of each
+    # kept predictor, from the bound to the 1 / 99 % quantile of the cells
+    # inside all of the PFT's constraints.
+    specs = Dict{Any,NamedTuple}()
+    for pft in pftlist.pft_list
+        widths = Dict{Symbol,Float64}()
+        cons = get_characteristic(pft, :constraints)
+        for predictor in kept[pft]
+            vals = range_samples[pft][predictor]
+            isempty(vals) && continue
+            lo, hi = cons[predictor]
+            lo = isfinite(lo) ? Float64(lo) : quantile(vals, range_quantiles[1])
+            hi = isfinite(hi) ? Float64(hi) : quantile(vals, range_quantiles[2])
+            hi > lo && (widths[predictor] = NICHE_MARGIN * (hi - lo))
+        end
+        specs[pft] = (predictors = kept[pft], widths = widths)
+    end
+    return specs
 end
 
 """

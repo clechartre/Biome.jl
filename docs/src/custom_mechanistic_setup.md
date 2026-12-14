@@ -74,11 +74,12 @@ add_constraint!(pfts, "TropicalEvergreen", :sand_content, (0.0, 60.0))
 
 This is useful when your model includes a custom variable such as a soil sand content, or anything you can pass as an additional raster.
 
-With `BIOMEDominanceModel`, a custom predictor also shapes the PFT's suitability only if you give its natural range to `ModelSetup` (otherwise a one-sided bound is a presence filter only):
+With `BIOMEDominanceModel`, a custom constraint is a presence filter only, unless you also add it to the niche predictors. That requires its natural range:
 
 ```julia
 setup = ModelSetup(BIOMEDominanceModel(); tas=tas, pr=pr, sand_content=sand_raster,
                    pftlist=pfts, natural_ranges=(; sand_content=sand_raster))
+set_niche_predictors!(add = (:sand_content,))
 ```
 
 A raster is reduced to its 0.5 and 99.5 % quantiles (`natural_range(sand_raster)`); you can also pass a `(lower, upper)` tuple. Binary masks used only to exclude a PFT need no natural range.
