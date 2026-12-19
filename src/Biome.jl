@@ -89,8 +89,8 @@ export AbstractPFTList, AbstractPFTCharacteristics, AbstractPFT, AbstractBIOME4P
        
        # Original PFT types and functions
         PFTClassification, Default, None, get_characteristic, PFTState, dominance_environment_mv,
-        niche_predictors, select_noncovarying_predictors, NATURAL_LIMITS, NICHE_MARGIN,
-        natural_range, set_natural_range!, DEFAULT_NICHE_PREDICTORS, DEFAULT_MAX_NICHE_PREDICTORS,
+        niche_predictors, select_noncovarying_predictors, NICHE_MARGIN,
+        DEFAULT_NICHE_PREDICTORS, DEFAULT_MAX_NICHE_PREDICTORS,
         set_niche_predictors!, reset_niche_predictors!,
         change_type,
         AbstractEvergreenPFT, AbstractNeedleleafEvergreenPFT,  AbstractBroadleafEvergreenPFT,

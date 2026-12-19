@@ -425,47 +425,6 @@ function choose_softness(lo::T, hi::T; frac::T = T(0.25)) where {T<:Real}
 end
 
 """
-    NATURAL_LIMITS
-
-Natural range `(lower, upper)` of each niche predictor (0.5/99.5 % land
-quantiles, 1981–2010). Required for every niche predictor.
-"""
-const NATURAL_LIMITS = Dict{Symbol,Tuple{Float64,Float64}}(
-    :tcm      => (-38.3, 26.5),
-    :tmin     => (-63.5, 17.1),
-    :gdd5     => (0.0, 8938.9),
-    :gdd0     => (0.0, 10763.9),
-    :twm      => (-30.5, 37.3),
-    :maxdepth => (0.0, 1849.4),
-    :tpr      => (2.8, 6000.9),
-)
-
-"""
-    natural_range(x; quantiles = (0.005, 0.995), fill_value = -9999)
-
-0.5/99.5 % quantiles of `x`, ignoring missing, non-finite and `fill_value`.
-"""
-function natural_range(x; quantiles = (0.005, 0.995), fill_value = -9999)
-    v = Float64[xi for xi in x if !ismissing(xi) && isfinite(xi) && xi != fill_value]
-    isempty(v) && throw(ArgumentError("no valid values to compute a natural range"))
-    lo, hi = quantile(v, collect(quantiles))
-    hi > lo || throw(ArgumentError("natural range is empty: ($lo, $hi)"))
-    return (lo, hi)
-end
-
-"""
-    set_natural_range!(var, range)
-
-Register the natural range of `var`, from a `(lower, upper)` tuple or its values.
-"""
-function set_natural_range!(var::Symbol, range)
-    lo, hi = range isa Tuple ? Float64.(range) : natural_range(range)
-    hi > lo || throw(ArgumentError("natural range of `$var` must satisfy lower < upper, got ($lo, $hi)"))
-    NATURAL_LIMITS[var] = (lo, hi)
-    return NATURAL_LIMITS[var]
-end
-
-"""
     NICHE_MARGIN
 
 Decline-zone width as a fraction of the PFT's own range of a predictor (0.2).
@@ -495,12 +454,8 @@ const NICHE_PREDICTORS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
     :grasses => DEFAULT_NICHE_PREDICTORS.grasses,
 )
 
-function check_natural_range(var::Symbol)
+function check_niche_predictor(var::Symbol)
     var == :swb && throw(ArgumentError("`swb` is a presence filter and cannot be a niche predictor"))
-    haskey(NATURAL_LIMITS, var) || throw(ArgumentError(
-        "niche predictor `$var` has no natural range: register it with " *
-        "`set_natural_range!(:$var, values_or_(lo, hi))` or " *
-        "`ModelSetup(...; natural_ranges = (; $var = raster))`"))
     return var
 end
 
@@ -520,7 +475,7 @@ function set_niche_predictors!(; trees = nothing, grasses = nothing, add = ())
     extra = _predictor_tuple(add)
     new_trees = _predictor_tuple((new_trees..., extra...))
     new_grasses = _predictor_tuple((new_grasses..., extra...))
-    foreach(check_natural_range, (new_trees..., new_grasses...))
+    foreach(check_niche_predictor, (new_trees..., new_grasses...))
     NICHE_PREDICTORS[:trees] = new_trees
     NICHE_PREDICTORS[:grasses] = new_grasses
     return (trees = new_trees, grasses = new_grasses)
@@ -560,7 +515,7 @@ function niche_predictors(pft::AbstractPFT; predictors = nothing)
     else
         _predictor_tuple(predictors)
     end
-    foreach(check_natural_range, candidates)
+    foreach(check_niche_predictor, candidates)
     return Tuple(key for key in candidates if is_bounded(pft, key))
 end
 
@@ -568,8 +523,10 @@ end
     niche_z2(var, x, lo, hi; width = nothing)
 
 Squared standardized distance `(d / (w/2))²` of `x` to the core of the niche,
-with a decline zone of width `w` inside each finite bound (default
-`NICHE_MARGIN` of the PFT's own range).
+with a decline zone of width `w` inside each finite bound. In a run, `w` is
+`NICHE_MARGIN` of the PFT's own range on the grid. Without a `width`, a
+two-sided interval uses `NICHE_MARGIN` of its length, and a one-sided bound has
+no decline zone (its range is only known from a grid).
 """
 function niche_z2(var::Symbol, x::T, lo::T, hi::T; width = nothing) where {T<:Real}
     hi > lo || return zero(T)
@@ -579,9 +536,6 @@ function niche_z2(var::Symbol, x::T, lo::T, hi::T; width = nothing) where {T<:Re
         T(width)
     elseif finite_lo && finite_hi
         T(NICHE_MARGIN) * (hi - lo)
-    elseif haskey(NATURAL_LIMITS, var)
-        nlo, nhi = NATURAL_LIMITS[var]
-        T(NICHE_MARGIN) * (finite_lo ? T(nhi) - lo : hi - T(nlo))
     else
         zero(T)
     end

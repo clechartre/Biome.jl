@@ -54,36 +54,21 @@ next to each finite bound, where $R_{p,j}$ is the PFT's own range of the predict
 d_{p,j}(x_j) = \max\left(l_{p,j} + w_{p,j} - x_j,\ x_j - (u_{p,j} - w_{p,j}),\ 0\right)
 ```
 
-with the term of an open bound omitted. The same rule applies to one- and two-sided intervals; for narrow intervals the two zones meet and the kernel reduces to a Gaussian centred on the interval. A one-sided bound evaluated outside a run (no grid available) uses the predictor's natural range (`Biome.NATURAL_LIMITS`, 0.5–99.5 % quantiles over land, 1981–2010) as the far end of $R_{p,j}$.
+with the term of an open bound omitted. The same rule applies to one- and two-sided intervals; for narrow intervals the two zones meet and the kernel reduces to a Gaussian centred on the interval. Outside a run (no grid available), a one-sided bound has no decline zone unless a width is passed to `dominance_environment_mv` with `widths`.
 
 #### Which predictors define the suitability
 
 The default candidates (`Biome.DEFAULT_NICHE_PREDICTORS`) are, in order of priority, $t_{cm}$, $t_{wm}$, $gdd5$ and $t_{min}$ for trees, with $gdd0$ in place of $gdd5$ for PFTs with `grass = true`. A candidate counts for a PFT only if the PFT has a finite bound on it. After the covariation screening (below), each PFT keeps at most three predictors (`Biome.DEFAULT_MAX_NICHE_PREDICTORS`), the first in this order. Set `max_niche_predictors` in `ModelSetup` to keep more (e.g. `4`), or to `nothing` to keep every screened predictor. A PFT without a finite $t_{cm}$ or $gdd$ bound therefore gives the place to $t_{min}$: the tropical PFTs, bounded on $t_{wm}$ and $t_{min}$, decline towards the frost line. Other constraints, such as $maxdepth$ or `swb`, still decide whether the PFT is present, but they do not shape its suitability; `swb` cannot be a niche predictor.
 
-Use `set_niche_predictors!` to choose other predictors or add your own. Every predictor needs a natural range: built-in variables already have one, and a custom predictor must be registered first (see below).
+Use `set_niche_predictors!` to choose other predictors or add your own. A custom predictor only has to be passed to `ModelSetup` as a raster (e.g. `sand = sand_raster`); its decline zone comes from the PFT's range on the grid like any other predictor.
 
 ```julia
-set_natural_range!(:sand, sand_raster)
 set_niche_predictors!(add = (:sand,))                # default candidates + sand (last in priority)
 set_niche_predictors!(trees = (:tmin, :twm, :gdd5))  # replace the tree set
 reset_niche_predictors!()                            # back to the defaults
 ```
 
 You can also override the sets for one run only, with `execute(setup; niche_predictors = (trees = (...), grasses = (...)))`, or with a single tuple that applies to every PFT. The order of a set is its priority.
-
-#### Natural range of additional predictors
-
-Pass either the predictor's raster, from which the 0.5 and 99.5 % quantiles are computed (missing, non-finite and `-9999` cells are ignored), or a `(lower, upper)` tuple:
-
-```julia
-setup = ModelSetup(BIOMEDominanceModel();
-                   tas=tas, pr=pr, clt=clt, ksat=ksat, whc=whc,
-                   sand=sand_raster,                       # additional predictor
-                   pftlist=pfts,
-                   natural_ranges=(; sand=sand_raster))    # or (; sand=(0.0, 100.0))
-```
-
-`natural_range(raster)` returns the quantiles without registering them, so you can inspect them first. Registering a range does not add the predictor to the suitability: call `set_niche_predictors!(add = (:sand,))` after `ModelSetup`. Predictors used only to exclude a PFT, such as binary masks, need no natural range.
 
 For a grid cell with environmental vector $\mathbf{x}$, the squared standardized distance to the core of the niche is:
 

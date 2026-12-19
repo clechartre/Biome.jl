@@ -5,7 +5,7 @@ using ..Biome: BiomeModel, MechanisticModel, BaseModel, BIOME4Model, BIOMEDomina
         P0, G, CP, T0, M, R0,
         runmodel, change_type, assign_biome as base_assign_biome,
         initialize_environmental_variables, get_characteristic, niche_predictors,
-        select_noncovarying_predictors, set_natural_range!, DEFAULT_MAX_NICHE_PREDICTORS, NICHE_MARGIN,
+        select_noncovarying_predictors, DEFAULT_MAX_NICHE_PREDICTORS, NICHE_MARGIN,
         NeedleleafEvergreenPFT, BroadleafEvergreenPFT, NeedleleafDeciduousPFT,
         BroadleafDeciduousPFT, C3GrassPFT, C4GrassPFT
 using ..Biome.BIOME4: assign_biome as biome4_assign_biome, assign_biome_dominance
@@ -42,18 +42,11 @@ function ModelSetup(Model::BiomeModel;
                     pftlist::Union{AbstractPFTList,Nothing} = nothing,
                     biome_assignment::Union{Function,Nothing} = nothing,
                     fill_value::Real = -9999.0,
-                    natural_ranges::NamedTuple = (;),
                     max_niche_predictors::Union{Integer,Nothing} = DEFAULT_MAX_NICHE_PREDICTORS,
                     kwargs...)
 
     isnothing(max_niche_predictors) || max_niche_predictors >= 1 ||
         throw(ArgumentError("max_niche_predictors must be at least 1, or nothing for no cap"))
-
-    # Natural ranges of additional niche predictors: a (lower, upper) tuple or
-    # a raster/array from which the 0.5 and 99.5 % quantiles are taken.
-    for (key, range) in pairs(natural_ranges)
-        set_natural_range!(key, range)
-    end
 
     # Separate out raster arguments from others
     raster_dict = Dict{Symbol,Raster}()
@@ -441,6 +434,7 @@ function _screen_niche_predictors(
     lon = collect(lookup(tas_raster, X))
     lat = collect(lookup(tas_raster, Y))
 
+    checked = false
     for y in eachindex(lat), x in eachindex(lon)
         env_chunks = Dict{Symbol,Any}()
         for (var, raster) in pairs(env_raster)
@@ -459,6 +453,14 @@ function _screen_niche_predictors(
         )
         merge!(input_dict, env_chunks)
         env = initialize_environmental_variables((; input_dict...))
+        if !checked
+            for predictor in unique(Iterators.flatten(values(predictor_order)))
+                haskey(env, predictor) || throw(ArgumentError(
+                    "niche predictor `$predictor` is not an input: pass it to ModelSetup as a raster " *
+                    "(e.g. `ModelSetup(...; $predictor = raster)`) or remove it with set_niche_predictors!"))
+            end
+            checked = true
+        end
 
         for pft in pftlist.pft_list
             predictors_for_pft = predictor_order[pft]
