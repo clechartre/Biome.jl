@@ -51,7 +51,7 @@ end
     @test dominance_environment_mv(tree_pft; predictors = (:tmin,), near_tmin_bound...) < 1.0
     @test niche_predictors(grass_pft; predictors = (trees = (:tcm,), grasses = (:gdd0,))) == (:gdd0,)
 
-    # Helper: replace or extend the sets; custom predictors need a natural range
+    # Helper: replace or extend the sets; any predictor but swb is accepted
     try
         set_niche_predictors!(trees = (:tcm, :twm, :gdd5), grasses = (:tcm, :twm, :gdd0))
         @test set_niche_predictors!(add = (:maxdepth,)).trees == (:tcm, :twm, :gdd5, :maxdepth)
@@ -59,10 +59,11 @@ end
         set_niche_predictors!(trees = (:tmin, :gdd5))
         @test niche_predictors(tree_pft) == (:tmin, :gdd5)
         @test niche_predictors(grass_pft) == (:tcm, :twm, :gdd0, :maxdepth)
-        @test_throws ArgumentError set_niche_predictors!(add = (:moisture,))
         @test_throws ArgumentError set_niche_predictors!(add = (:swb,))
         @test niche_predictors(tree_pft) == (:tmin, :gdd5)   # unchanged on error
-        @test_throws ArgumentError niche_predictors(tree_pft; predictors = (:moisture,))
+        @test_throws ArgumentError niche_predictors(tree_pft; predictors = (:swb,))
+        # a custom predictor the PFT does not bound is ignored for it
+        @test niche_predictors(tree_pft; predictors = (:moisture, :tcm)) == (:tcm,)
     finally
         reset_niche_predictors!()
     end
@@ -113,8 +114,8 @@ end
           (:tmin, :twm)
 
     # Decline zone: NICHE_MARGIN (20 %) of the PFT's own range. Without a model
-    # grid the own range is the interval itself (two finite bounds) or the
-    # bound to the end of the natural range (one open side).
+    # grid the own range is the interval itself (two finite bounds); an open
+    # side has no range, so no decline zone.
     @test NICHE_MARGIN == 0.2
     finite_constraints = (
         tcm = [0.0, 4.0],   # w = 0.2 * 4 = 0.8
@@ -141,16 +142,15 @@ end
         @test fitness_value(high_factor_pft, v) == fitness_value(low_factor_pft, v)
     end
 
-    # One-sided bound: flat beyond a zone of 20 % of [bound, natural upper limit]
+    # One-sided bound without a width (no grid): no decline zone
     lower_bounded_pft = FitnessMockPFT(PFTCharacteristics(constraints = (
         tcm = [0.0, Inf], tmin = [-Inf, Inf], gdd5 = [-Inf, Inf],
         gdd0 = [-Inf, Inf], twm = [-Inf, Inf], maxdepth = [-Inf, Inf],
     )))
-    w_tcm = 0.2 * (NATURAL_LIMITS[:tcm][2] - 0.0)
-    @test fitness_value(lower_bounded_pft, 0.0) ≈ exp(-2.0)          # at the bound
-    @test fitness_value(lower_bounded_pft, w_tcm / 2) ≈ exp(-0.5)    # half-way into the zone
-    @test fitness_value(lower_bounded_pft, w_tcm) == 1.0             # edge of the zone
-    @test fitness_value(lower_bounded_pft, 10.0 * w_tcm) == 1.0      # open side stays flat
+    @test fitness_value(lower_bounded_pft, 0.0) == 1.0               # at the bound
+    @test fitness_value(lower_bounded_pft, 1e6) == 1.0               # open side stays flat
+    @test Biome.niche_z2(:tcm, 0.0, 0.0, Inf) == 0.0
+    @test Biome.niche_z2(:tcm, 0.0, -Inf, 0.0) == 0.0
 
     # Wide two-sided interval: plateau between the two edge zones (w = 6)
     wide_pft = FitnessMockPFT(PFTCharacteristics(constraints = (
@@ -166,16 +166,17 @@ end
     @test fitness_value(unconstrained_pft, 10_000.0) == 1.0
 
     one_sided_pft = FitnessMockPFT(PFTCharacteristics(constraints = (
-        tcm = [0.0, Inf],    # w = 0.2 * 26.5  = 5.3
+        tcm = [0.0, Inf],
         tmin = [-Inf, Inf],
         gdd5 = [-Inf, Inf],
         gdd0 = [-Inf, Inf],
-        twm = [-Inf, 15.0],  # w = 0.2 * 45.5 = 9.1
+        twm = [-Inf, 15.0],
         maxdepth = [-Inf, Inf],
     )))
-    @test niche_predictors(one_sided_pft) == (:tcm, :twm)
-    @test fitness_value(one_sided_pft, 5.5) == 1.0                   # outside both zones
-    @test fitness_value(one_sided_pft, 15.0) ≈ exp(-2.0)             # at the twm bound
+    @test niche_predictors(one_sided_pft) == (:tcm, :twm)            # still selected
+    @test fitness_value(one_sided_pft, 5.5) == 1.0
+    @test dominance_environment_mv(one_sided_pft; widths = Dict(:twm => 9.1),
+                                   tcm = 5.5, twm = 15.0) ≈ exp(-2.0)  # width from a grid
 
     # Custom predictor outside the active set: presence filter only
     custom_one_sided = FitnessMockPFT(PFTCharacteristics(constraints = (
@@ -184,25 +185,20 @@ end
     @test niche_predictors(custom_one_sided) == ()
     @test dominance_environment_mv(custom_one_sided; moisture = 0.0) == 1.0
 
-    # ...but it gets a soft edge once its natural range is registered
-    lo, hi = natural_range([-9999.0, NaN, missing, collect(0.0:1.0:100.0)...])
-    @test lo ≈ 0.5 && hi ≈ 99.5
+    # ...and a niche predictor once added, with no registration step
     moisture_pft = FitnessMockPFT(PFTCharacteristics(constraints = (
-        moisture = [0.0, Inf], swb = [-Inf, Inf],
+        moisture = [0.0, 100.0], swb = [-Inf, Inf],
     )))
     try
-        @test set_natural_range!(:moisture, (0.0, 100.0)) == (0.0, 100.0)
         set_niche_predictors!(trees = (:moisture,))
         @test niche_predictors(moisture_pft) == (:moisture,)
         @test dominance_environment_mv(moisture_pft; moisture = 0.0) ≈ exp(-2.0)
         @test dominance_environment_mv(moisture_pft; moisture = 50.0) == 1.0
-        @test_throws ArgumentError set_natural_range!(:moisture, (1.0, 1.0))
     finally
         reset_niche_predictors!()
-        delete!(NATURAL_LIMITS, :moisture)
     end
 
-    # Widths from the model grid (the PFT's own range) override the fallback
+    # Widths from the model grid (the PFT's own range)
     bounded_pft = FitnessMockPFT(PFTCharacteristics(constraints = (
         tcm = [0.0, Inf], twm = [-Inf, 15.0], gdd5 = [-Inf, Inf],
     ), dominance_factor = 6))
