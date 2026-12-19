@@ -76,7 +76,7 @@ function runmodel(
     for (iv, pft) in enumerate(pftlist.pft_list)
         pftstates[pft].fitness = dominance_environment_mv(
             pft;
-            predictors = selected_predictors(pft),
+            niche_spec_kwargs(selected_predictors(pft))...,
             env_variables...,
         )
         if pftstates[pft].present == true
@@ -373,8 +373,8 @@ function initialize_pftstates(
     pftstates[DEFAULT_INSTANCE] = PFTStateobj()
     pftstates[DEFAULT_INSTANCE].fitness = dominance_environment_mv(
         DEFAULT_INSTANCE;
-        predictors = isnothing(niche_predictors_by_pft) ?
-            nothing : get(niche_predictors_by_pft, DEFAULT_INSTANCE, nothing),
+        niche_spec_kwargs(isnothing(niche_predictors_by_pft) ?
+            nothing : get(niche_predictors_by_pft, DEFAULT_INSTANCE, nothing))...,
         tcm = tcm,
         tmin = tmin,
         gdd5 = gdd5,
@@ -454,3 +454,10 @@ function create_output_vector(
         lon = lon
     )
 end
+
+# A PFT's entry in `niche_predictors_by_pft`: `nothing` (defaults), a tuple of
+# predictors, or a NamedTuple of `dominance_environment_mv` keywords
+# (`predictors`, `widths`).
+niche_spec_kwargs(::Nothing) = (;)
+niche_spec_kwargs(spec::Tuple) = (; predictors = spec)
+niche_spec_kwargs(spec::NamedTuple) = spec

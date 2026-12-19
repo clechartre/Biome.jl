@@ -192,7 +192,8 @@ function get_growing_degree_days(tas::AbstractVector{<:Union{Missing, Real}}, ba
 end
 
 function get_humid_months(tas::AbstractVector{<:Union{Missing, Real}}, pr::AbstractVector{<:Union{Missing, Real}})
-    T = promote_type(eltype(tas), eltype(pr))
+    # Inputs may carry a Missing eltype even after the fill values are put in
+    T = nonmissingtype(promote_type(eltype(tas), eltype(pr)))
     tas_daily = daily_interp!(Vector{T}(undef, 365), convert(Vector{T}, tas))
     pr_daily = daily_interp!(Vector{T}(undef, 365), convert(Vector{T}, pr))
     humid_days = sum(pr_daily[i] > 2 * tas_daily[i] for i in 1:365)
